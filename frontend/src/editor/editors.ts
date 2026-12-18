@@ -7,6 +7,7 @@ import { EditorView, keymap, type ViewUpdate } from "@codemirror/view";
 import { basicSetup } from "codemirror";
 import { client, BackendError, token } from "../protocol/client";
 import { debounce, h } from "../ui/dom";
+import { flashLine, reveal } from "./flash";
 import { typstLanguage } from "./typst";
 
 const AUTOSAVE_MS = 1000;
@@ -72,6 +73,7 @@ export class Editors {
         path.endsWith(".typ") ? typstLanguage() : [],
         basicSetup,
         EditorView.lineWrapping,
+        flashLine,
         theme.of(EditorView.darkTheme.of(this.dark)),
         EditorState.readOnly.of(readonly),
         EditorView.updateListener.of((update) => {
@@ -93,6 +95,12 @@ export class Editors {
     }
     this.activate(path);
     return file;
+  }
+
+  /** Apre il file (se serve) e posiziona il cursore, evidenziando la riga. */
+  async goTo(path: string, pos: number): Promise<void> {
+    const file = await this.open(path);
+    if (file.state) reveal(this.view, pos);
   }
 
   private async load(path: string): Promise<OpenFile> {

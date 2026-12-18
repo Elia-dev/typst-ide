@@ -92,6 +92,21 @@ impl Shared {
         Some((self.snapshot_of(project)?, project.revision, project.serial))
     }
 
+    /// Versione dei documenti aperti contenuti nella snapshot: il frontend
+    /// applica le posizioni solo se il suo buffer è ancora quello.
+    pub(crate) fn document_versions(&self, snapshot: &Snapshot) -> HashMap<String, u64> {
+        let guard = self.project.lock().unwrap();
+        let Some(project) = guard.as_ref() else { return HashMap::new() };
+        project
+            .docs
+            .iter()
+            .filter(|(id, doc)| {
+                snapshot.overlay.get(id).is_some_and(|s| s.text() == doc.source.text())
+            })
+            .map(|(&id, doc)| (id_to_path(id), doc.version))
+            .collect()
+    }
+
     pub(crate) fn is_current_project(&self, serial: u64) -> bool {
         self.project.lock().unwrap().as_ref().is_some_and(|p| p.serial == serial)
     }

@@ -5,6 +5,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
+pub mod diagnostics;
+
 use serde::Serialize;
 use serde_json::json;
 use typst_layout::PagedDocument;
@@ -65,6 +67,8 @@ fn compile_once(shared: &Shared) {
     }
 
     let ok = warned.output.is_ok();
+    let mut messages = diagnostics::convert(&snapshot, &warned.warnings);
+    let versions = shared.document_versions(&snapshot);
     match warned.output {
         Ok(document) => {
             let hashes: Vec<String> = document
@@ -92,8 +96,14 @@ fn compile_once(shared: &Shared) {
             shared.emit("compile.result", data);
         }
         // L'ultima anteprima valida resta visibile.
-        Err(_errors) => {}
+        Err(errors) => {
+            messages.splice(0..0, diagnostics::convert(&snapshot, &errors));
+        }
     }
+    shared.emit(
+        "diagnostics",
+        json!({ "revision": revision, "versions": versions, "items": messages }),
+    );
 
     let state = if ok { "ok" } else { "error" };
     shared.emit(

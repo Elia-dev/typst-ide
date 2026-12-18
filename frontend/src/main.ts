@@ -1,4 +1,5 @@
 import "./style.css";
+import { Problems } from "./editor/diagnostics";
 import { Editors } from "./editor/editors";
 import { loadSyntax } from "./editor/typst";
 import { Preview } from "./preview/preview";
@@ -16,10 +17,21 @@ await loadSyntax();
 
 const editors = new Editors();
 const preview = new Preview();
+const problems = new Problems(editors);
+editors.onActiveChange = (path) => path && problems.apply(path);
 const status = h("span", { class: "status" }, "Connessione…");
 const title = h("span", { class: "project-title" });
 
 const editorColumn = h("section", { class: "editor-column" }, editors.tabs, editors.banner, editors.host);
+editorColumn.append(
+  splitter(
+    "y",
+    () => problems.panel.offsetHeight,
+    (height) => (problems.panel.style.height = `${Math.max(28, Math.min(height, editorColumn.clientHeight - 100))}px`),
+    -1,
+  ),
+  problems.panel,
+);
 const previewColumn = h("section", { class: "preview-column" }, preview.toolbar, preview.scroller);
 const workspace = h("main", { class: "workspace" });
 workspace.append(
@@ -51,6 +63,7 @@ async function showProject(info: ProjectInfo): Promise<void> {
   title.textContent = info.root.split(/[\\/]/).pop()!;
   editors.reset();
   preview.clear();
+  problems.clear();
   if (info.main) await editors.open(info.main);
   await client.request("preview.refresh");
 }

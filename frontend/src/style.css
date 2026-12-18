@@ -86,3 +86,17 @@ button:hover { border-color: var(--accent); }
 .page img { display: block; width: 100%; height: 100%; user-select: none; }
 .jump-marker { position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; background: #239dad66; border: 2px solid #239dad; pointer-events: none; animation: pulse 0.8s ease-out 2; }
 @keyframes pulse { from { transform: scale(2); opacity: 0.3; } to { transform: scale(1); opacity: 1; } }
+
+.problems { flex: none; height: 130px; display: flex; flex-direction: column; min-height: 28px; }
+.problems.collapsed { height: auto !important; }
+.problems.collapsed .problems-list { display: none; }
+.problems-header { flex: none; text-align: left; border: 0; border-radius: 0; background: var(--bg); font-weight: 600; padding: 4px 12px; }
+.problems-list { overflow: auto; }
+.problem { display: flex; gap: 12px; justify-content: space-between; padding: 3px 12px 3px 9px; border-left: 3px solid; cursor: pointer; }
+.problem:hover { background: var(--accent-soft); }
+.problem.error { border-color: var(--error); }
+.problem.warning { border-color: var(--warning); }
+.where { color: var(--muted); white-space: nowrap; }
+.hint { color: var(--muted); }
+.cm-diagnostic { max-width: 60ch; }
+.cm-line.cm-flash { background: #ffd54a66 !important; }
