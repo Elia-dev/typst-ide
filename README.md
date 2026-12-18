@@ -84,3 +84,7 @@ mentre viene aperto il browser: usare `--no-open`.
   poi si compila l'ultima versione del testo.
 - Due schede del browser sullo stesso server non si sincronizzano il testo.
 - I collegamenti simbolici a cartelle non vengono espansi nell'albero.
+
+## Licenza
+
+[MIT](LICENSE). Progetto indipendente, non affiliato a Typst.
