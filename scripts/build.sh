@@ -8,6 +8,7 @@ need() {
 }
 need cargo
 need npm
+need node
 need wasm-bindgen
 rustup target list --installed 2>/dev/null | grep -qx wasm32-unknown-unknown || {
   echo "manca il target: rustup target add wasm32-unknown-unknown" >&2
@@ -32,6 +33,7 @@ exe=typst-ide
 
 rm -rf "dist/$name"
 mkdir -p "dist/$name"
-cp "target/release/$exe" README.md "dist/$name/"
+cp "target/release/$exe" README.md LICENSE "dist/$name/"
+node scripts/licenses.mjs "$host" "dist/$name/THIRD-PARTY-NOTICES.txt"
 tar -C dist -czf "dist/$name.tar.gz" "$name"
 echo "Pronto: dist/$name/$exe e dist/$name.tar.gz"

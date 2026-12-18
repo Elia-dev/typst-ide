@@ -88,3 +88,6 @@ mentre viene aperto il browser: usare `--no-open`.
 ## Licenza
 
 [MIT](LICENSE). Progetto indipendente, non affiliato a Typst.
+
+L'archivio prodotto da `scripts/build.sh` include `THIRD-PARTY-NOTICES.txt`, con le
+note di licenza di dipendenze, font e altri dati incorporati.

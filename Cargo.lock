@@ -1407,11 +1407,13 @@ version = "0.1.0"
 dependencies = [
  "comemo",
  "directories",
+ "hayagriva",
  "notify",
  "serde",
  "serde_json",
  "tempfile",
  "trash",
+ "two-face",
  "typst",
  "typst-ide",
  "typst-kit",
