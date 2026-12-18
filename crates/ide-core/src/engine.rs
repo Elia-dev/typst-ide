@@ -13,7 +13,8 @@ use typst_kit::datetime::Time;
 use typst_kit::fonts::FontStore;
 
 use crate::compile::{self, Compiled};
-use crate::fs;
+use crate::fs::{self, ops};
+use crate::project::{self, Store};
 use crate::protocol::{Change, Error, Event, Result};
 use crate::text::utf16_to_byte;
 use crate::world::{DiskCache, Environment, Snapshot, id_to_path, path_to_id};
@@ -27,11 +28,13 @@ type EventSink = Box<dyn Fn(Event) + Send + Sync>;
 pub struct EngineOptions {
     /// I test li disattivano per essere rapidi e ripetibili.
     pub system_fonts: bool,
+    /// Cartella delle impostazioni; `None` usa quella di sistema.
+    pub config_dir: Option<PathBuf>,
 }
 
 impl Default for EngineOptions {
     fn default() -> Self {
-        Self { system_fonts: true }
+        Self { system_fonts: true, config_dir: None }
     }
 }
 
@@ -52,6 +55,8 @@ struct Project {
     docs: HashMap<FileId, Document>,
     revision: u64,
     compiled: Option<Compiled>,
+    /// Mantiene viva l'osservazione del filesystem.
+    _watcher: Option<notify::RecommendedWatcher>,
 }
 
 pub(crate) struct Shared {
@@ -59,6 +64,7 @@ pub(crate) struct Shared {
     project: Mutex<Option<Project>>,
     sink: EventSink,
     dirty: Sender<()>,
+    store: Mutex<Store>,
 }
 
 impl Shared {
@@ -118,6 +124,54 @@ impl Shared {
     }
 }
 
+impl Shared {
+    /// Dopo un cambiamento nella cartella: invalida le cache, sistema il file
+    /// principale, avvisa il frontend e ricompila.
+    fn files_changed(&self, project: &mut Project) -> Value {
+        project.disk = Arc::default();
+        let main_exists = project
+            .main
+            .is_some_and(|id| project.root.join(id_to_path(id)).is_file());
+        if !main_exists {
+            project.main = default_main(&project.root).and_then(|m| path_to_id(&m).ok());
+        }
+        self.touch(project);
+        let info = project_info(project);
+        self.emit("fs.changed", info.clone());
+        info
+    }
+
+    fn external_changes(&self, serial: u64, paths: &[String]) {
+        let mut guard = self.project.lock().unwrap();
+        let Some(project) = guard.as_mut().filter(|p| p.serial == serial) else { return };
+        if paths.iter().any(|p| is_font(p)) {
+            project.fonts = Arc::new(self.env.load_fonts(&project.root));
+        }
+        let mut external = Vec::new();
+        for (&id, doc) in &project.docs {
+            let path = id_to_path(id);
+            if path.starts_with('@') {
+                continue;
+            }
+            // Un salvataggio dell'IDE lascia il disco uguale a `saved`.
+            match std::fs::read(project.root.join(&path)) {
+                Ok(data) if data == doc.saved.as_bytes() => {}
+                Ok(_) => external.push(json!({ "path": path, "kind": "changed" })),
+                Err(_) => external.push(json!({ "path": path, "kind": "deleted" })),
+            }
+        }
+        self.files_changed(project);
+        for change in external {
+            self.emit("doc.externalChange", change);
+        }
+    }
+}
+
+fn is_font(path: &str) -> bool {
+    let lower = path.to_lowercase();
+    [".ttf", ".otf", ".ttc", ".otc"].iter().any(|ext| lower.ends_with(ext))
+}
+
 pub struct Engine {
     shared: Arc<Shared>,
     serial: Mutex<u64>,
@@ -131,6 +185,7 @@ impl Engine {
             project: Mutex::new(None),
             sink: Box::new(sink),
             dirty,
+            store: Mutex::new(Store::load(options.config_dir)),
         });
         let weak = Arc::downgrade(&shared);
         std::thread::Builder::new()
@@ -158,6 +213,66 @@ impl Engine {
             "project.current" => {
                 let guard = self.shared.project.lock().unwrap();
                 ready(guard.as_ref().map_or(Value::Null, project_info))
+            }
+            "project.create" => {
+                let p: CreateProject = parse(params)?;
+                let root = project::create(&p.parent, &p.name)?;
+                ready(self.open_project(OpenProject { path: root.display().to_string() })?)
+            }
+            "project.recent" => ready(json!(self.shared.store.lock().unwrap().recent())),
+            "project.setMain" => {
+                let p: PathParam = parse(params)?;
+                self.with_project(|shared, project| {
+                    if !p.path.ends_with(".typ") || !fs::resolve(&project.root, &p.path)?.is_file() {
+                        return Err(Error::invalid("il file principale deve essere un file .typ"));
+                    }
+                    project.main = Some(path_to_id(&p.path)?);
+                    let root = project.root.display().to_string();
+                    shared.store.lock().unwrap().set_main(&root, &p.path);
+                    shared.touch(project);
+                    ready(Value::Null)
+                })
+            }
+            "dir.browse" => {
+                let p: Browse = parse(params)?;
+                Ok(Box::new(move || project::browse(p.path.as_deref())))
+            }
+            "settings.get" => ready(json!(self.shared.store.lock().unwrap().settings())),
+            "settings.set" => {
+                let p = parse(params)?;
+                self.shared.store.lock().unwrap().update_settings(p);
+                ready(Value::Null)
+            }
+            "fs.create" => {
+                let p: FsCreate = parse(params)?;
+                self.with_project(|shared, project| {
+                    ops::create(&project.root, &p.path, p.dir)?;
+                    ready(shared.files_changed(project))
+                })
+            }
+            "fs.rename" => {
+                let p: FsRename = parse(params)?;
+                self.with_project(|shared, project| {
+                    ops::rename(&project.root, &p.from, &p.to)?;
+                    project.docs.retain(|&id, _| !ops::is_within(&id_to_path(id), &p.from));
+                    if let Some(main) = project.main.map(id_to_path)
+                        && ops::is_within(&main, &p.from)
+                    {
+                        let moved = format!("{}{}", p.to, &main[p.from.len()..]);
+                        project.main = Some(path_to_id(&moved)?);
+                        let root = project.root.display().to_string();
+                        shared.store.lock().unwrap().set_main(&root, &moved);
+                    }
+                    ready(shared.files_changed(project))
+                })
+            }
+            "fs.delete" => {
+                let p: FsDelete = parse(params)?;
+                self.with_project(|shared, project| {
+                    ops::delete(&project.root, &p.path, p.permanent)?;
+                    project.docs.retain(|&id, _| !ops::is_within(&id_to_path(id), &p.path));
+                    ready(shared.files_changed(project))
+                })
             }
             "fs.tree" => self.with_project(|_, project| {
                 let root = project.root.clone();
@@ -199,6 +314,21 @@ impl Engine {
         }
     }
 
+    /// Carica un file nel progetto (dal pulsante o trascinato dal sistema).
+    pub fn upload(&self, path: &str, data: &[u8], overwrite: bool) -> Result<()> {
+        self.with_project(|shared, project| {
+            ops::upload(&project.root, path, data, overwrite)?;
+            shared.files_changed(project);
+            Ok(())
+        })
+    }
+
+    /// Contenuto grezzo di un file, per le anteprime di immagini e simili.
+    pub fn read_file(&self, path: &str) -> Result<Vec<u8>> {
+        let full = self.with_project(|shared, project| real_path(project, shared, path))?;
+        Ok(std::fs::read(full)?)
+    }
+
     fn with_project<T>(&self, f: impl FnOnce(&Shared, &mut Project) -> Result<T>) -> Result<T> {
         let mut guard = self.shared.project.lock().unwrap();
         let project =
@@ -211,7 +341,16 @@ impl Engine {
         if !root.is_dir() {
             return Err(Error::invalid("non è una cartella"));
         }
-        let main = default_main(&root);
+        let key = root.display().to_string();
+        let main = {
+            let mut store = self.shared.store.lock().unwrap();
+            store.opened(&key);
+            store
+                .main_of(&key)
+                .filter(|m| fs::resolve(&root, m).is_ok_and(|p| p.is_file()))
+                .map(str::to_string)
+                .or_else(|| default_main(&root))
+        };
         let fonts = Arc::new(self.shared.env.load_fonts(&root));
         let serial = {
             let mut serial = self.serial.lock().unwrap();
@@ -227,7 +366,17 @@ impl Engine {
             docs: HashMap::new(),
             revision: 0,
             compiled: None,
+            _watcher: None,
         };
+        let weak = Arc::downgrade(&self.shared);
+        project._watcher = fs::watch::watch(&root, move |paths| {
+            if let Some(shared) = weak.upgrade() {
+                shared.external_changes(serial, &paths);
+            }
+        })
+        // Senza watcher (es. limite di inotify) si lavora comunque.
+        .inspect_err(|e| eprintln!("sincronizzazione col filesystem non disponibile: {e}"))
+        .ok();
         self.shared.touch(&mut project);
         let info = project_info(&project);
         *self.shared.project.lock().unwrap() = Some(project);
@@ -265,6 +414,37 @@ fn ready(value: Value) -> Result<Deferred> {
 #[derive(Deserialize)]
 struct OpenProject {
     path: String,
+}
+
+#[derive(Deserialize)]
+struct CreateProject {
+    parent: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct Browse {
+    path: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct FsCreate {
+    path: String,
+    #[serde(default)]
+    dir: bool,
+}
+
+#[derive(Deserialize)]
+struct FsRename {
+    from: String,
+    to: String,
+}
+
+#[derive(Deserialize)]
+struct FsDelete {
+    path: String,
+    #[serde(default)]
+    permanent: bool,
 }
 
 #[derive(Deserialize)]

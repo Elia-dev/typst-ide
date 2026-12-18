@@ -2,11 +2,12 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::ws::{Message, WebSocket};
-use axum::extract::{Query, Request, State, WebSocketUpgrade};
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, Query, Request, State, WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use ide_core::protocol::{Error, Request as IdeRequest, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -16,10 +17,13 @@ use crate::{App, assets};
 
 /// Limite di un messaggio: un documento intero può essere ripristinato.
 const MAX_MESSAGE: usize = 32 * 1024 * 1024;
+const MAX_UPLOAD: usize = 256 * 1024 * 1024;
 
 pub fn router(app: Arc<App>) -> Router {
     let private = Router::new()
         .route("/ws", get(websocket))
+        .route("/upload", post(upload).layer(DefaultBodyLimit::max(MAX_UPLOAD)))
+        .route("/file", get(file))
         .route_layer(middleware::from_fn_with_state(app.clone(), require_token));
     Router::new()
         .merge(private)
@@ -69,6 +73,60 @@ async fn websocket(State(app): State<Arc<App>>, upgrade: WebSocketUpgrade) -> Re
         .max_message_size(MAX_MESSAGE)
         .max_frame_size(MAX_MESSAGE)
         .on_upgrade(move |socket| session(app, socket))
+}
+
+#[derive(Deserialize)]
+struct UploadQuery {
+    path: String,
+    #[serde(default)]
+    overwrite: bool,
+}
+
+fn http_error(error: Error) -> Response {
+    let status = match error.code {
+        "not-found" => StatusCode::NOT_FOUND,
+        "exists" | "conflict" => StatusCode::CONFLICT,
+        _ => StatusCode::BAD_REQUEST,
+    };
+    (status, error.message).into_response()
+}
+
+async fn upload(
+    State(app): State<Arc<App>>,
+    Query(query): Query<UploadQuery>,
+    data: Bytes,
+) -> Response {
+    let work = move || app.engine.upload(&query.path, &data, query.overwrite);
+    match tokio::task::spawn_blocking(work).await {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(error)) => http_error(error),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct FileQuery {
+    path: String,
+}
+
+async fn file(State(app): State<Arc<App>>, Query(query): Query<FileQuery>) -> Response {
+    let mime = mime_guess::from_path(&query.path).first_or_octet_stream();
+    let work = move || app.engine.read_file(&query.path);
+    match tokio::task::spawn_blocking(work).await {
+        Ok(Ok(data)) => (
+            [
+                (header::CONTENT_TYPE, mime.as_ref()),
+                // Un SVG o HTML del progetto, aperto direttamente, non deve
+                // poter eseguire script con l'origine dell'IDE.
+                (header::CONTENT_SECURITY_POLICY, "sandbox"),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            ],
+            data,
+        )
+            .into_response(),
+        Ok(Err(error)) => http_error(error),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }
 
 fn response(id: u64, result: Result<Value>) -> String {

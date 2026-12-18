@@ -198,6 +198,13 @@ export class Editors {
     this.renderChrome();
   }
 
+  setConflict(path: string, kind: "changed" | "deleted"): void {
+    const file = this.files.get(path);
+    if (!file) return;
+    file.conflict = kind;
+    this.renderChrome();
+  }
+
   async saveAll(): Promise<void> {
     await Promise.all([...this.files.keys()].map((path) => this.save(path)));
   }

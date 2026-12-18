@@ -11,6 +11,7 @@ pub struct Fixture {
     pub engine: Engine,
     pub events: Receiver<Event>,
     pub dir: tempfile::TempDir,
+    _config: tempfile::TempDir,
 }
 
 /// Un motore con un progetto temporaneo fatto dei file indicati.
@@ -22,11 +23,14 @@ pub fn fixture(files: &[(&str, &str)]) -> Fixture {
         std::fs::write(full, content).unwrap();
     }
     let (sender, events) = channel();
-    let engine = Engine::new(EngineOptions { system_fonts: false }, move |event| {
+    let config = tempfile::tempdir().unwrap();
+    let options =
+        EngineOptions { system_fonts: false, config_dir: Some(config.path().to_path_buf()) };
+    let engine = Engine::new(options, move |event| {
         let _ = sender.send(event);
     });
     engine.request("project.open", json!({ "path": dir.path() })).unwrap();
-    Fixture { engine, events, dir }
+    Fixture { engine, events, dir, _config: config }
 }
 
 impl Fixture {

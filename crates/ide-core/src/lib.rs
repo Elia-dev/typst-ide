@@ -7,6 +7,7 @@
 pub mod compile;
 mod engine;
 pub mod fs;
+mod project;
 pub mod protocol;
 pub mod text;
 pub mod world;

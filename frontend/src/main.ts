@@ -2,15 +2,17 @@ import "./style.css";
 import { Problems } from "./editor/diagnostics";
 import { Editors } from "./editor/editors";
 import { loadSyntax } from "./editor/typst";
+import { Explorer, type Entry } from "./explorer/tree";
 import { Preview } from "./preview/preview";
 import { client, token } from "./protocol/client";
 import { h } from "./ui/dom";
 import { splitter } from "./ui/splitter";
+import { startScreen } from "./ui/start";
 
 interface ProjectInfo {
   root: string;
   main: string | null;
-  tree: { path: string; name: string; dir: boolean }[];
+  tree: Entry[];
 }
 
 await loadSyntax();
@@ -18,7 +20,12 @@ await loadSyntax();
 const editors = new Editors();
 const preview = new Preview();
 const problems = new Problems(editors);
-editors.onActiveChange = (path) => path && problems.apply(path);
+const explorer = new Explorer(editors);
+editors.onActiveChange = (path) => {
+  explorer.setActive(path);
+  if (path) problems.apply(path);
+};
+problems.onReport = (files) => explorer.setBadges(files);
 const status = h("span", { class: "status" }, "Connessione…");
 const title = h("span", { class: "project-title" });
 
@@ -34,7 +41,18 @@ editorColumn.append(
 );
 const previewColumn = h("section", { class: "preview-column" }, preview.toolbar, preview.scroller);
 const workspace = h("main", { class: "workspace" });
+const sidebarSplitter = splitter(
+  "x",
+  () => explorer.element.offsetWidth,
+  (width) => (explorer.element.style.width = `${Math.max(120, Math.min(width, 600))}px`),
+);
+function toggleSidebar(): void {
+  explorer.element.hidden = !explorer.element.hidden;
+  sidebarSplitter.hidden = explorer.element.hidden;
+}
 workspace.append(
+  explorer.element,
+  sidebarSplitter,
   editorColumn,
   splitter(
     "x",
@@ -45,7 +63,16 @@ workspace.append(
   previewColumn,
 );
 document.getElementById("app")!.append(
-  h("header", { class: "topbar" }, h("strong", {}, "Typst IDE"), title, h("span", { class: "spacer" }), status),
+  h(
+    "header",
+    { class: "topbar" },
+    h("button", { title: "Mostra o nascondi i file (Ctrl+B)", onclick: toggleSidebar }, "☰"),
+    h("strong", {}, "Typst IDE"),
+    title,
+    h("button", { onclick: () => startScreen(openProject, !!project) }, "Progetti…"),
+    h("span", { class: "spacer" }),
+    status,
+  ),
   workspace,
 );
 
@@ -64,9 +91,44 @@ async function showProject(info: ProjectInfo): Promise<void> {
   editors.reset();
   preview.clear();
   problems.clear();
+  explorer.update(info.tree, info.main);
   if (info.main) await editors.open(info.main);
   await client.request("preview.refresh");
 }
+
+async function openProject(request: () => Promise<ProjectInfo>): Promise<boolean> {
+  try {
+    // I buffer vanno salvati prima che il backend cambi progetto.
+    await editors.saveAll();
+    const dirty = [...editors.files.values()].filter((f) => editors.isDirty(f));
+    if (dirty.length && !confirm("Ci sono modifiche non salvate che andranno perse. Continuare?")) {
+      return false;
+    }
+    await showProject(await request());
+    return true;
+  } catch (error: any) {
+    alert(error.message);
+    return false;
+  }
+}
+
+client.on("fs.changed", (info: ProjectInfo) => {
+  if (project?.root === info.root) explorer.update(info.tree, info.main);
+});
+client.on("doc.externalChange", ({ path, kind }) => {
+  const file = editors.files.get(path);
+  if (!file) return;
+  if (!editors.isDirty(file)) {
+    if (kind === "deleted") editors.drop(path);
+    else void editors.reload(path);
+  } else editors.setConflict(path, kind);
+});
+addEventListener("keydown", (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key === "b") {
+    event.preventDefault();
+    toggleSidebar();
+  }
+});
 
 client.onReconnect = async () => {
   if (!project) return;
@@ -92,7 +154,4 @@ window.addEventListener("beforeunload", (event) => {
 client.connect();
 const current = await client.request<ProjectInfo | null>("project.current");
 if (current) await showProject(current);
-else {
-  const path = prompt("Cartella del progetto da aprire:");
-  if (path) await showProject(await client.request("project.open", { path }));
-}
+else startScreen(openProject, false);

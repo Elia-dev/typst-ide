@@ -1,6 +1,9 @@
 //! Accesso alla cartella di progetto. Tutti i percorsi scambiati con il
 //! frontend sono relativi alla radice, con `/` come separatore.
 
+pub mod ops;
+pub mod watch;
+
 use std::path::{Component, Path, PathBuf};
 
 use serde::Serialize;
