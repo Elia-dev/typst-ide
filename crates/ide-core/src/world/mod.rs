@@ -3,6 +3,7 @@
 //! Ogni compilazione o richiesta IDE lavora su una [`Snapshot`] immutabile:
 //! l'utente può continuare a scrivere senza bloccare né alterare il calcolo.
 
+pub mod packages;
 pub mod paths;
 
 use std::collections::HashMap;
@@ -10,7 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use typst::diag::{FileError, FileResult};
+use typst::ecow::EcoString;
 use typst::foundations::{Bytes, Datetime, Duration};
+use typst::syntax::package::PackageSpec;
 use typst::syntax::{FileId, Source, VirtualRoot};
 use typst::text::{Font, FontBook};
 use typst::utils::LazyHash;
@@ -23,10 +26,14 @@ use typst_kit::packages::SystemPackages;
 
 pub use paths::{id_to_path, path_to_id};
 
+const USER_AGENT: &str = concat!("typst-ide/", env!("CARGO_PKG_VERSION"));
+
 /// Stato costoso e condiviso tra tutti i progetti.
 pub struct Environment {
     library: LazyHash<Library>,
     pub packages: SystemPackages,
+    pub catalog: packages::Catalog,
+    pub downloader: SystemDownloader,
     system_fonts: bool,
 }
 
@@ -34,10 +41,9 @@ impl Environment {
     pub fn new(system_fonts: bool) -> Self {
         Self {
             library: LazyHash::new(Library::default()),
-            packages: SystemPackages::new(SystemDownloader::new(concat!(
-                "typst-ide/",
-                env!("CARGO_PKG_VERSION")
-            ))),
+            packages: SystemPackages::new(SystemDownloader::new(USER_AGENT)),
+            catalog: packages::Catalog::default(),
+            downloader: SystemDownloader::new(USER_AGENT),
             system_fonts,
         }
     }
@@ -76,6 +82,8 @@ pub struct Snapshot {
     pub overlay: Arc<HashMap<FileId, Source>>,
     pub disk: Arc<DiskCache>,
     pub time: Arc<Time>,
+    /// Riempito solo per le richieste di completamento che lo usano.
+    pub package_list: packages::PackageList,
 }
 
 impl Snapshot {
@@ -151,6 +159,10 @@ impl World for Snapshot {
 impl IdeWorld for Snapshot {
     fn upcast(&self) -> &dyn World {
         self
+    }
+
+    fn packages(&self) -> &[(PackageSpec, Option<EcoString>)] {
+        &self.package_list
     }
 
     fn files(&self) -> Vec<FileId> {

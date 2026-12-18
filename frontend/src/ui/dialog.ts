@@ -76,14 +76,19 @@ interface Listing {
 /** Il browser non dà percorsi reali: si naviga il filesystem tramite il backend. */
 export function pickFolder(title: string, action: string): Promise<string | null> {
   return modal<string>(title, (close) => {
-    let current = "";
+    let sequence = 0;
+    let typed = false;
     const location = h("input", { class: "picker-path", spellcheck: false });
     const list = h("div", { class: "picker-list" });
     const error = h("div", { class: "form-error" });
+    location.oninput = () => (typed = true);
     const go = async (path: string | null) => {
+      const request = ++sequence;
+      typed = false;
       try {
         const data = await client.request<Listing>("dir.browse", { path });
-        current = data.path;
+        // Una risposta in ritardo non deve sovrascrivere ciò che si sta scrivendo.
+        if (request !== sequence || typed) return;
         location.value = data.path;
         error.textContent = "";
         list.replaceChildren(
@@ -106,7 +111,7 @@ export function pickFolder(title: string, action: string): Promise<string | null
         "div",
         { class: "buttons" },
         h("button", { onclick: () => close(null) }, "Annulla"),
-        h("button", { class: "primary", onclick: () => close(current) }, action),
+        h("button", { class: "primary", onclick: () => close(location.value.trim() || null) }, action),
       ),
     );
   });

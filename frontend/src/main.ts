@@ -1,6 +1,7 @@
 import "./style.css";
 import { Problems } from "./editor/diagnostics";
 import { Editors } from "./editor/editors";
+import { intellisense } from "./editor/intellisense";
 import { loadSyntax } from "./editor/typst";
 import { Explorer, type Entry } from "./explorer/tree";
 import { Preview } from "./preview/preview";
@@ -18,6 +19,7 @@ interface ProjectInfo {
 await loadSyntax();
 
 const editors = new Editors();
+editors.extensions.push(intellisense(editors));
 const preview = new Preview();
 const problems = new Problems(editors);
 const explorer = new Explorer(editors);

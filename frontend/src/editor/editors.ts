@@ -4,10 +4,10 @@ import { indentWithTab } from "@codemirror/commands";
 import { openSearchPanel } from "@codemirror/search";
 import { Compartment, EditorState, Text, type Extension } from "@codemirror/state";
 import { EditorView, keymap, type ViewUpdate } from "@codemirror/view";
-import { basicSetup } from "codemirror";
 import { client, BackendError, token } from "../protocol/client";
 import { debounce, h } from "../ui/dom";
 import { flashLine, reveal } from "./flash";
+import { setup } from "./setup";
 import { typstLanguage } from "./typst";
 
 const AUTOSAVE_MS = 1000;
@@ -64,7 +64,7 @@ export class Editors {
     return EditorState.create({
       doc: text,
       extensions: [
-        // Prima di basicSetup, per avere la precedenza sulle sue scorciatoie.
+        // Prima di `setup`, per avere la precedenza sulle sue scorciatoie.
         this.extensions.map((extension) => extension(path)),
         keymap.of([
           { key: "Mod-s", run: () => (void this.save(path), true), preventDefault: true },
@@ -73,7 +73,7 @@ export class Editors {
           indentWithTab,
         ]),
         path.endsWith(".typ") ? typstLanguage() : [],
-        basicSetup,
+        setup,
         EditorView.lineWrapping,
         flashLine,
         theme.of(EditorView.darkTheme.of(this.dark)),

@@ -15,7 +15,7 @@ use typst_kit::fonts::FontStore;
 use crate::compile::{self, Compiled};
 use crate::fs::{self, ops};
 use crate::project::{self, Store};
-use crate::services::jump;
+use crate::services::{complete, hover, jump, signature};
 use crate::protocol::{Change, Error, Event, Result};
 use crate::text::utf16_to_byte;
 use crate::world::{DiskCache, Environment, Snapshot, id_to_path, path_to_id};
@@ -90,6 +90,7 @@ impl Shared {
             ),
             disk: project.disk.clone(),
             time: Arc::new(Time::system()),
+            package_list: Arc::default(),
         })
     }
 
@@ -328,6 +329,39 @@ impl Engine {
                     }) as Deferred)
                 })
             }
+            "ide.complete" | "ide.tooltip" | "ide.signature" | "ide.definition" => {
+                let p: IdeQuery = parse(params)?;
+                let method = method.to_string();
+                self.with_project(|shared, project| {
+                    let id = path_to_id(&p.path)?;
+                    let source = project
+                        .docs
+                        .get(&id)
+                        .map(|doc| doc.source.clone())
+                        .ok_or_else(|| Error::new("stale", "documento non aperto"))?;
+                    let world = shared
+                        .snapshot_of(project)
+                        .ok_or_else(|| Error::new("no-main", "nessun file principale"))?;
+                    let document = project.compiled.as_ref().map(|c| c.document.clone());
+                    Ok(Box::new(move || {
+                        let document = document.as_deref();
+                        if method == "ide.signature" {
+                            return Ok(json!(signature::signature(&world, &source, p.offset)));
+                        }
+                        Ok(match method.as_str() {
+                            "ide.complete" => json!(complete::complete(
+                                world, document, &source, p.offset, p.explicit
+                            )),
+                            "ide.tooltip" => {
+                                json!(hover::hover(&world, document, &source, p.offset))
+                            }
+                            _ => {
+                                json!(hover::goto_definition(&world, document, &source, p.offset))
+                            }
+                        })
+                    }) as Deferred)
+                })
+            }
             "preview.refresh" => self.with_project(|shared, project| {
                 shared.touch(project);
                 ready(Value::Null)
@@ -515,6 +549,15 @@ struct JumpClick {
 struct CursorAt {
     path: String,
     offset: usize,
+}
+
+#[derive(Deserialize)]
+struct IdeQuery {
+    path: String,
+    offset: usize,
+    /// Completamento richiesto esplicitamente (Ctrl+Spazio).
+    #[serde(default)]
+    explicit: bool,
 }
 
 fn real_path(project: &Project, shared: &Shared, path: &str) -> Result<PathBuf> {
