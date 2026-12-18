@@ -39,6 +39,7 @@ export class Editors {
   extensions: ((path: string) => Extension)[] = [];
   onActiveChange: (path: string | null) => void = () => {};
   onEdit: (path: string, update: ViewUpdate) => void = () => {};
+  onLocate: () => void = () => {};
   private dark = false;
   private opening = new Map<string, Promise<OpenFile>>();
 
@@ -67,6 +68,7 @@ export class Editors {
         this.extensions.map((extension) => extension(path)),
         keymap.of([
           { key: "Mod-s", run: () => (void this.save(path), true), preventDefault: true },
+          { key: "Mod-j", run: () => (this.onLocate(), true), preventDefault: true },
           { key: "Mod-h", run: openSearchPanel, preventDefault: true },
           indentWithTab,
         ]),

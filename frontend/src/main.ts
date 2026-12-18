@@ -112,6 +112,43 @@ async function openProject(request: () => Promise<ProjectInfo>): Promise<boolean
   }
 }
 
+type Target =
+  | { kind: "file"; path: string; offset: number }
+  | { kind: "url"; url: string }
+  | { kind: "position"; page: number; x: number; y: number };
+
+preview.onJump = async (revision, page, x, y) => {
+  try {
+    const target = await client.request<Target | null>("jump.fromClick", { revision, page, x, y });
+    if (!target) return;
+    // Il doppio click seleziona del testo: non serve.
+    getSelection()?.removeAllRanges();
+    if (target.kind === "file") await editors.goTo(target.path, target.offset);
+    else if (target.kind === "position") preview.reveal(target.page, target.x, target.y);
+    // Solo schemi innocui: il link viene dal documento.
+    else if (/^(https?|mailto):/i.test(target.url)) window.open(target.url, "_blank", "noopener");
+  } catch (error: any) {
+    if (error.code !== "stale") alert(error.message);
+  }
+};
+
+async function locateCursor(): Promise<void> {
+  const file = editors.current;
+  if (!file?.state) return;
+  const offset = editors.view.state.selection.main.head;
+  const points = await client.request<{ page: number; x: number; y: number }[]>("jump.fromCursor", {
+    path: file.path,
+    offset,
+  });
+  if (!points.length) return;
+  // Con più occorrenze si preferisce la più vicina alla pagina in vista.
+  const current = preview.currentPage();
+  points.sort((a, b) => Math.abs(a.page - current) - Math.abs(b.page - current));
+  preview.reveal(points[0].page, points[0].x, points[0].y);
+}
+editors.onLocate = () => void locateCursor();
+preview.onLocate = () => void locateCursor();
+
 client.on("fs.changed", (info: ProjectInfo) => {
   if (project?.root === info.root) explorer.update(info.tree, info.main);
 });

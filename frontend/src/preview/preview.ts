@@ -39,7 +39,9 @@ export class Preview {
   private pageCount = h("span", {}, "0");
   onZoomChange: (zoom: Zoom) => void = () => {};
   /** Doppio click: pagina (da 0) e coordinate in pt dall'angolo in alto a sinistra. */
-  onJump: (page: number, x: number, y: number) => void = () => {};
+  onJump: (revision: number, page: number, x: number, y: number) => void = () => {};
+  /** Comando "mostra il cursore nell'anteprima". */
+  onLocate: () => void = () => {};
 
   constructor() {
     this.scroller.append(this.sheet);
@@ -75,6 +77,7 @@ export class Preview {
       h("span", { class: "page-indicator" }, "Pagina ", this.pageInput, " di ", this.pageCount),
       h("button", { title: "Pagina successiva", onclick: () => this.scrollToPage(this.currentPage() + 1) }, "›"),
       h("span", { class: "spacer" }),
+      h("button", { title: "Vai alla posizione del cursore (Ctrl+J)", onclick: () => this.onLocate() }, "⌖"),
       h("button", { title: "Riduci", onclick: () => this.stepZoom(-1) }, "−"),
       this.zoomSelect,
       h("button", { title: "Ingrandisci", onclick: () => this.stepZoom(1) }, "+"),
@@ -97,7 +100,7 @@ export class Preview {
       const rect = box.getBoundingClientRect();
       const index = Number(box.dataset.index);
       const scale = rect.width / this.info[index].width;
-      this.onJump(index, (event.clientX - rect.left) / scale, (event.clientY - rect.top) / scale);
+      this.onJump(this.revision, index, (event.clientX - rect.left) / scale, (event.clientY - rect.top) / scale);
     };
   }
 

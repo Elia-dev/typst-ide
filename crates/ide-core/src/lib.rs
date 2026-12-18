@@ -9,6 +9,7 @@ mod engine;
 pub mod fs;
 mod project;
 pub mod protocol;
+pub mod services;
 pub mod text;
 pub mod world;
 

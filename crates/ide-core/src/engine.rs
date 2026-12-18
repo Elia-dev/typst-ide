@@ -15,6 +15,7 @@ use typst_kit::fonts::FontStore;
 use crate::compile::{self, Compiled};
 use crate::fs::{self, ops};
 use crate::project::{self, Store};
+use crate::services::jump;
 use crate::protocol::{Change, Error, Event, Result};
 use crate::text::utf16_to_byte;
 use crate::world::{DiskCache, Environment, Snapshot, id_to_path, path_to_id};
@@ -306,6 +307,27 @@ impl Engine {
                     Ok(Box::new(move || preview_pages(compiled, p)) as Deferred)
                 })
             }
+            "jump.fromClick" => {
+                let p: JumpClick = parse(params)?;
+                self.with_project(|_, project| {
+                    let compiled = project.compiled.clone().filter(|c| c.revision == p.revision);
+                    Ok(Box::new(move || {
+                        let compiled =
+                            compiled.ok_or_else(|| Error::new("stale", "anteprima superata"))?;
+                        Ok(json!(jump::from_click(&compiled, p.page, p.x, p.y)))
+                    }) as Deferred)
+                })
+            }
+            "jump.fromCursor" => {
+                let p: CursorAt = parse(params)?;
+                self.with_project(|_, project| {
+                    let compiled = project.compiled.clone();
+                    Ok(Box::new(move || match compiled {
+                        Some(c) => Ok(json!(jump::from_cursor(&c, &p.path, p.offset)?)),
+                        None => Ok(json!([])),
+                    }) as Deferred)
+                })
+            }
             "preview.refresh" => self.with_project(|shared, project| {
                 shared.touch(project);
                 ready(Value::Null)
@@ -479,6 +501,20 @@ struct DocSave {
 struct PreviewPages {
     revision: u64,
     indices: Vec<usize>,
+}
+
+#[derive(Deserialize)]
+struct JumpClick {
+    revision: u64,
+    page: usize,
+    x: f64,
+    y: f64,
+}
+
+#[derive(Deserialize)]
+struct CursorAt {
+    path: String,
+    offset: usize,
 }
 
 fn real_path(project: &Project, shared: &Shared, path: &str) -> Result<PathBuf> {
