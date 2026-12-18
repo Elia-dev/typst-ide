@@ -1,0 +1,24 @@
+[package]
+name = "ide-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+typst.workspace = true
+typst-ide.workspace = true
+typst-svg.workspace = true
+typst-pdf.workspace = true
+typst-render.workspace = true
+typst-kit.workspace = true
+typst-layout.workspace = true
+typst-syntax.workspace = true
+comemo.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+notify = "9"
+directories = "6"
+chrono = "0.4"
+
+[dev-dependencies]
+tempfile = "3"

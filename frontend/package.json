@@ -1,0 +1,26 @@
+{
+  "name": "typst-ide-frontend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "wasm": "CARGO_PROFILE_RELEASE_STRIP=false cargo build --release --target wasm32-unknown-unknown -p syntax-wasm && wasm-bindgen --target web --out-dir src/wasm ../target/wasm32-unknown-unknown/release/syntax_wasm.wasm",
+    "dev": "vite",
+    "check": "tsc --noEmit",
+    "build": "npm run wasm && tsc --noEmit && vite build"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/lint": "^6.9.8",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.3",
+    "@lezer/highlight": "^1.2.5",
+    "codemirror": "^6.0.2"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
+  }
+}

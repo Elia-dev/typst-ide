@@ -1,0 +1,126 @@
+use std::sync::Arc;
+
+use axum::Router;
+use axum::extract::ws::{Message, WebSocket};
+use axum::extract::{Query, Request, State, WebSocketUpgrade};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use ide_core::protocol::{Error, Request as IdeRequest, Result};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::sync::{broadcast, mpsc};
+
+use crate::{App, assets};
+
+/// Limite di un messaggio: un documento intero può essere ripristinato.
+const MAX_MESSAGE: usize = 32 * 1024 * 1024;
+
+pub fn router(app: Arc<App>) -> Router {
+    let private = Router::new()
+        .route("/ws", get(websocket))
+        .route_layer(middleware::from_fn_with_state(app.clone(), require_token));
+    Router::new()
+        .merge(private)
+        .fallback(assets::serve)
+        .layer(middleware::from_fn_with_state(app.clone(), require_local))
+        .with_state(app)
+}
+
+/// Difende da pagine web estranee: DNS rebinding (`Host`) e richieste
+/// cross-origin (`Origin`).
+async fn require_local(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
+    if !is_local(request.headers(), app.port) {
+        return (StatusCode::FORBIDDEN, "origine non consentita").into_response();
+    }
+    next.run(request).await
+}
+
+fn is_local(headers: &HeaderMap, port: u16) -> bool {
+    let allowed = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
+    let header = |name| headers.get(name).and_then(|v| v.to_str().ok());
+    let host_ok = header(header::HOST).is_some_and(|h| allowed.iter().any(|a| a == h));
+    let origin_ok = header(header::ORIGIN).is_none_or(|origin| {
+        origin.strip_prefix("http://").is_some_and(|h| allowed.iter().any(|a| a == h))
+    });
+    host_ok && origin_ok
+}
+
+#[derive(Deserialize)]
+struct Auth {
+    token: String,
+}
+
+async fn require_token(
+    State(app): State<Arc<App>>,
+    Query(auth): Query<Auth>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if auth.token != app.token {
+        return (StatusCode::UNAUTHORIZED, "token non valido").into_response();
+    }
+    next.run(request).await
+}
+
+async fn websocket(State(app): State<Arc<App>>, upgrade: WebSocketUpgrade) -> Response {
+    upgrade
+        .max_message_size(MAX_MESSAGE)
+        .max_frame_size(MAX_MESSAGE)
+        .on_upgrade(move |socket| session(app, socket))
+}
+
+fn response(id: u64, result: Result<Value>) -> String {
+    match result {
+        Ok(result) => json!({ "id": id, "result": result }),
+        Err(error) => json!({ "id": id, "error": error }),
+    }
+    .to_string()
+}
+
+async fn session(app: Arc<App>, mut socket: WebSocket) {
+    let mut events = app.events.subscribe();
+    let (replies_tx, mut replies) = mpsc::unbounded_channel::<String>();
+    loop {
+        tokio::select! {
+            message = socket.recv() => {
+                let Some(Ok(message)) = message else { break };
+                let Message::Text(text) = message else { continue };
+                let Ok(request) = serde_json::from_str::<IdeRequest>(&text) else { continue };
+                dispatch(&app, request, replies_tx.clone()).await;
+            }
+            Some(reply) = replies.recv() => {
+                if socket.send(Message::Text(reply.into())).await.is_err() { break }
+            }
+            event = events.recv() => match event {
+                Ok(event) => {
+                    if socket.send(Message::Text(event.into())).await.is_err() { break }
+                }
+                // Client troppo lento: si riconnette e si risincronizza.
+                Err(broadcast::error::RecvError::Lagged(_)) => break,
+                Err(broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    }
+}
+
+/// Le modifiche di stato avvengono in ordine di arrivo (si attende `handle`);
+/// il calcolo restante gira in parallelo.
+async fn dispatch(app: &Arc<App>, request: IdeRequest, replies: mpsc::UnboundedSender<String>) {
+    let IdeRequest { id, method, params } = request;
+    let handler = app.clone();
+    let prepared = tokio::task::spawn_blocking(move || handler.engine.handle(&method, params))
+        .await
+        .unwrap_or_else(|_| Err(Error::new("internal", "errore interno")));
+    match prepared {
+        Ok(work) => {
+            tokio::task::spawn_blocking(move || {
+                let _ = replies.send(response(id, work()));
+            });
+        }
+        Err(error) => {
+            let _ = replies.send(response(id, Err(error)));
+        }
+    }
+}
