@@ -1,9 +1,10 @@
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::ws::{Message, WebSocket};
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Query, Request, State, WebSocketUpgrade};
+use axum::extract::ws::{Message, WebSocket};
+use axum::extract::{DefaultBodyLimit, Path, Query, Request, State, WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -24,6 +25,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/ws", get(websocket))
         .route("/upload", post(upload).layer(DefaultBodyLimit::max(MAX_UPLOAD)))
         .route("/file", get(file))
+        .route("/export/{format}", get(export))
         .route_layer(middleware::from_fn_with_state(app.clone(), require_token));
     Router::new()
         .merge(private)
@@ -129,6 +131,53 @@ async fn file(State(app): State<Arc<App>>, Query(query): Query<FileQuery>) -> Re
     }
 }
 
+#[derive(Deserialize)]
+struct ExportQuery {
+    /// Indice da 0, per PNG e SVG.
+    #[serde(default)]
+    page: usize,
+}
+
+async fn export(
+    State(app): State<Arc<App>>,
+    Path(format): Path<String>,
+    Query(query): Query<ExportQuery>,
+) -> Response {
+    let mime = mime_guess::from_ext(&format).first_or_octet_stream();
+    let work = move || app.engine.export(&format, query.page);
+    match tokio::task::spawn_blocking(work).await {
+        Ok(Ok((name, data))) => {
+            // Il nome arriva dal filesystem: niente virgolette o controlli.
+            let name: String =
+                name.chars().map(|c| if c == '"' || c.is_control() { '_' } else { c }).collect();
+            (
+                [
+                    (header::CONTENT_TYPE, mime.as_ref().to_string()),
+                    (
+                        header::CONTENT_DISPOSITION,
+                        format!("attachment; filename*=UTF-8''{}", encode(&name)),
+                    ),
+                    (header::CONTENT_SECURITY_POLICY, "sandbox".to_string()),
+                ],
+                data,
+            )
+                .into_response()
+        }
+        Ok(Err(error)) => http_error(error),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+/// Codifica percentuale secondo RFC 5987.
+fn encode(name: &str) -> String {
+    name.bytes()
+        .map(|b| match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'-' | b'_' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
 fn response(id: u64, result: Result<Value>) -> String {
     match result {
         Ok(result) => json!({ "id": id, "result": result }),
@@ -174,7 +223,10 @@ async fn dispatch(app: &Arc<App>, request: IdeRequest, replies: mpsc::UnboundedS
     match prepared {
         Ok(work) => {
             tokio::task::spawn_blocking(move || {
-                let _ = replies.send(response(id, work()));
+                // Il client deve ricevere una risposta anche in caso di panic.
+                let result = catch_unwind(AssertUnwindSafe(work))
+                    .unwrap_or_else(|_| Err(Error::new("internal", "errore interno")));
+                let _ = replies.send(response(id, result));
             });
         }
         Err(error) => {

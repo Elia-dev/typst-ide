@@ -15,8 +15,9 @@ use typst_kit::fonts::FontStore;
 use crate::compile::{self, Compiled};
 use crate::fs::{self, ops};
 use crate::project::{self, Store};
-use crate::services::{complete, hover, jump, signature};
 use crate::protocol::{Change, Error, Event, Result};
+use crate::services::export::{Format, export};
+use crate::services::{complete, hover, jump, signature};
 use crate::text::utf16_to_byte;
 use crate::world::{DiskCache, Environment, Snapshot, id_to_path, path_to_id};
 
@@ -131,9 +132,8 @@ impl Shared {
     /// principale, avvisa il frontend e ricompila.
     fn files_changed(&self, project: &mut Project) -> Value {
         project.disk = Arc::default();
-        let main_exists = project
-            .main
-            .is_some_and(|id| project.root.join(id_to_path(id)).is_file());
+        let main_exists =
+            project.main.is_some_and(|id| project.root.join(id_to_path(id)).is_file());
         if !main_exists {
             project.main = default_main(&project.root).and_then(|m| path_to_id(&m).ok());
         }
@@ -225,7 +225,8 @@ impl Engine {
             "project.setMain" => {
                 let p: PathParam = parse(params)?;
                 self.with_project(|shared, project| {
-                    if !p.path.ends_with(".typ") || !fs::resolve(&project.root, &p.path)?.is_file() {
+                    if !p.path.ends_with(".typ") || !fs::resolve(&project.root, &p.path)?.is_file()
+                    {
                         return Err(Error::invalid("il file principale deve essere un file .typ"));
                     }
                     project.main = Some(path_to_id(&p.path)?);
@@ -383,6 +384,23 @@ impl Engine {
     pub fn read_file(&self, path: &str) -> Result<Vec<u8>> {
         let full = self.with_project(|shared, project| real_path(project, shared, path))?;
         Ok(std::fs::read(full)?)
+    }
+
+    /// Esporta lo stato attuale; restituisce nome del file proposto e dati.
+    pub fn export(&self, format: &str, page: usize) -> Result<(String, Vec<u8>)> {
+        let format_kind = Format::parse(format)?;
+        let world = self.with_project(|shared, project| {
+            shared
+                .snapshot_of(project)
+                .ok_or_else(|| Error::new("no-main", "nessun file principale"))
+        })?;
+        let stem = id_to_path(world.main);
+        let stem = stem.rsplit('/').next().unwrap_or(&stem).trim_end_matches(".typ");
+        let name = match format_kind {
+            Format::Pdf => format!("{stem}.pdf"),
+            _ => format!("{stem}-{}.{format}", page + 1),
+        };
+        Ok((name, export(&world, format_kind, page)?))
     }
 
     fn with_project<T>(&self, f: impl FnOnce(&Shared, &mut Project) -> Result<T>) -> Result<T> {
@@ -566,11 +584,7 @@ fn real_path(project: &Project, shared: &Shared, path: &str) -> Result<PathBuf> 
         let VirtualRoot::Package(spec) = id.root() else {
             return Err(Error::invalid("pacchetto non valido"));
         };
-        let root = shared
-            .env
-            .packages
-            .obtain(spec)
-            .map_err(|e| Error::not_found(e.to_string()))?;
+        let root = shared.env.packages.obtain(spec).map_err(|e| Error::not_found(e.to_string()))?;
         root.resolve(id.vpath()).map_err(|e| Error::not_found(e.to_string()))
     } else {
         fs::resolve(&project.root, path)
@@ -613,7 +627,8 @@ fn doc_change(shared: &Shared, project: &mut Project, p: DocChange) -> Result<Va
     if p.path.starts_with('@') {
         return Err(Error::invalid("i file dei pacchetti sono in sola lettura"));
     }
-    let doc = project.docs.get_mut(&id).ok_or_else(|| Error::new("stale", "documento non aperto"))?;
+    let doc =
+        project.docs.get_mut(&id).ok_or_else(|| Error::new("stale", "documento non aperto"))?;
     if p.version != doc.version + 1 {
         return Err(Error::new("stale", "versione del documento non allineata"));
     }
@@ -633,7 +648,8 @@ fn doc_save(project: &mut Project, p: DocSave) -> Result<Value> {
         return Err(Error::invalid("i file dei pacchetti sono in sola lettura"));
     }
     let path = fs::resolve(&project.root, &p.path)?;
-    let doc = project.docs.get_mut(&id).ok_or_else(|| Error::new("stale", "documento non aperto"))?;
+    let doc =
+        project.docs.get_mut(&id).ok_or_else(|| Error::new("stale", "documento non aperto"))?;
     if !p.force {
         match std::fs::read(&path) {
             Ok(disk) if disk != doc.saved.as_bytes() && disk != doc.source.text().as_bytes() => {

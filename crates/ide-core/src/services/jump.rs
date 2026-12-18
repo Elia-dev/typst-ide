@@ -10,9 +10,9 @@ use typst::syntax::{LinkedNode, Source, SyntaxKind};
 use typst_ide::{Jump, jump_from_click, jump_from_cursor};
 
 use crate::compile::Compiled;
+use crate::protocol::Result;
 use crate::text::{byte_to_utf16, utf16_to_byte};
 use crate::world::{id_to_path, path_to_id};
-use crate::protocol::Result;
 
 /// Coordinate in punti tipografici dall'angolo in alto a sinistra della pagina.
 #[derive(Debug, Serialize)]

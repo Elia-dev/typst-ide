@@ -23,7 +23,7 @@ struct IndexEntry {
 #[derive(Default)]
 pub struct Catalog {
     /// Indice online, scaricato al più una volta per sessione.
-    online: Mutex<Option<Arc<Vec<(PackageSpec, Option<EcoString>)>>>>,
+    online: Mutex<Option<PackageList>>,
 }
 
 impl Catalog {

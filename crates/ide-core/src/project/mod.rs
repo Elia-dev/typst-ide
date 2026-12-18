@@ -11,7 +11,8 @@ use crate::protocol::{Error, Result};
 
 const MAX_RECENT: usize = 12;
 
-const TEMPLATE: &str = "#set page(paper: \"a4\")\n#set text(lang: \"it\")\n\n= Nuovo documento\n\nScrivi qui.\n";
+const TEMPLATE: &str =
+    "#set page(paper: \"a4\")\n#set text(lang: \"it\")\n\n= Nuovo documento\n\nScrivi qui.\n";
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -45,14 +46,13 @@ impl Store {
     /// Il mancato salvataggio delle preferenze non deve fermare il lavoro.
     fn persist(&self) {
         let Some(file) = &self.file else { return };
-        let result = file
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .map_err(Error::from)
-            .and_then(|()| {
-                let data = serde_json::to_vec_pretty(&self.state).unwrap_or_default();
-                crate::fs::write_atomic(file, &data)
-            });
+        let result =
+            file.parent().map_or(Ok(()), std::fs::create_dir_all).map_err(Error::from).and_then(
+                |()| {
+                    let data = serde_json::to_vec_pretty(&self.state).unwrap_or_default();
+                    crate::fs::write_atomic(file, &data)
+                },
+            );
         if let Err(err) = result {
             eprintln!("impossibile salvare le impostazioni: {err}");
         }

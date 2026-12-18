@@ -8,6 +8,9 @@ import { Preview } from "./preview/preview";
 import { client, token } from "./protocol/client";
 import { h } from "./ui/dom";
 import { splitter } from "./ui/splitter";
+import { exportDocument } from "./ui/download";
+import { contextMenu } from "./ui/menu";
+import { loadSettings, save, settings } from "./ui/settings";
 import { startScreen } from "./ui/start";
 
 interface ProjectInfo {
@@ -38,6 +41,7 @@ editorColumn.append(
     () => problems.panel.offsetHeight,
     (height) => (problems.panel.style.height = `${Math.max(28, Math.min(height, editorColumn.clientHeight - 100))}px`),
     -1,
+    () => save({ problemsHeight: problems.panel.offsetHeight }),
   ),
   problems.panel,
 );
@@ -47,10 +51,16 @@ const sidebarSplitter = splitter(
   "x",
   () => explorer.element.offsetWidth,
   (width) => (explorer.element.style.width = `${Math.max(120, Math.min(width, 600))}px`),
+  1,
+  () => save({ sidebarWidth: explorer.element.offsetWidth }),
 );
+function showSidebar(visible: boolean): void {
+  explorer.element.hidden = !visible;
+  sidebarSplitter.hidden = !visible;
+}
 function toggleSidebar(): void {
-  explorer.element.hidden = !explorer.element.hidden;
-  sidebarSplitter.hidden = explorer.element.hidden;
+  showSidebar(!!explorer.element.hidden);
+  save({ sidebarHidden: !!explorer.element.hidden });
 }
 workspace.append(
   explorer.element,
@@ -59,8 +69,12 @@ workspace.append(
   splitter(
     "x",
     () => previewColumn.offsetWidth,
-    (width) => (previewColumn.style.width = `${Math.max(200, Math.min(width, workspace.clientWidth - 250))}px`),
+    (width) => {
+      const max = workspace.clientWidth - 250;
+      previewColumn.style.width = `${(Math.max(200, Math.min(width, max)) / workspace.clientWidth) * 100}%`;
+    },
     -1,
+    () => save({ previewShare: previewColumn.offsetWidth / workspace.clientWidth }),
   ),
   previewColumn,
 );
@@ -74,6 +88,7 @@ document.getElementById("app")!.append(
     h("button", { onclick: () => startScreen(openProject, !!project) }, "Progetti…"),
     h("span", { class: "spacer" }),
     status,
+    h("button", { title: "Impostazioni", onclick: settingsMenu }, "⚙"),
   ),
   workspace,
 );
@@ -169,6 +184,66 @@ addEventListener("keydown", (event) => {
   }
 });
 
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+
+function applyTheme(): void {
+  const dark = settings.theme === "dark" || (settings.theme === "system" && systemDark.matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  editors.setDark(dark);
+}
+systemDark.onchange = applyTheme;
+
+function setFontSize(size: number): void {
+  const fontSize = Math.max(9, Math.min(size, 28));
+  document.documentElement.style.setProperty("--editor-font-size", `${fontSize}px`);
+  editors.view.requestMeasure();
+  save({ fontSize });
+}
+
+function applySettings(): void {
+  applyTheme();
+  setFontSize(settings.fontSize);
+  explorer.element.style.width = `${settings.sidebarWidth}px`;
+  showSidebar(!settings.sidebarHidden);
+  previewColumn.style.width = `${settings.previewShare * 100}%`;
+  problems.panel.style.height = `${settings.problemsHeight}px`;
+  problems.setCollapsed(settings.problemsCollapsed);
+  preview.setZoom(settings.zoom);
+  problems.onToggle = (problemsCollapsed) => save({ problemsCollapsed });
+  preview.onZoomChange = (zoom) => save({ zoom });
+}
+
+function settingsMenu(event: MouseEvent): void {
+  const theme = (value: typeof settings.theme, label: string) => ({
+    label: `${settings.theme === value ? "● " : "○ "}${label}`,
+    run: () => {
+      save({ theme: value });
+      applyTheme();
+    },
+  });
+  contextMenu(event.clientX, event.clientY, [
+    theme("system", "Tema di sistema"),
+    theme("light", "Tema chiaro"),
+    theme("dark", "Tema scuro"),
+    "separator",
+    { label: `Carattere più grande (ora ${settings.fontSize}px)`, run: () => setFontSize(settings.fontSize + 1) },
+    { label: "Carattere più piccolo", run: () => setFontSize(settings.fontSize - 1) },
+  ]);
+}
+
+async function exportAs(format: "pdf" | "png" | "svg"): Promise<void> {
+  // L'esportazione usa i buffer del backend, già allineati all'editor.
+  await editors.saveAll();
+  await exportDocument(format, preview.currentPage());
+}
+preview.onExport = () => void exportAs("pdf");
+preview.onExportMenu = (event) =>
+  contextMenu(event.clientX, event.clientY, [
+    { label: "PDF (tutto il documento)", run: () => void exportAs("pdf") },
+    { label: "PNG (pagina corrente)", run: () => void exportAs("png") },
+    { label: "SVG (pagina corrente)", run: () => void exportAs("svg") },
+  ]);
+
 client.onReconnect = async () => {
   if (!project) return;
   const current = await client.request<ProjectInfo | null>("project.current");
@@ -191,6 +266,14 @@ window.addEventListener("beforeunload", (event) => {
 });
 
 client.connect();
+await loadSettings();
+applySettings();
 const current = await client.request<ProjectInfo | null>("project.current");
 if (current) await showProject(current);
-else startScreen(openProject, false);
+else {
+  // Si riapre l'ultimo progetto; "Progetti…" porta alla schermata iniziale.
+  const [last] = await client.request<string[]>("project.recent");
+  if (!last || !(await openProject(() => client.request("project.open", { path: last })))) {
+    startScreen(openProject, false);
+  }
+}

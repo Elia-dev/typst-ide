@@ -32,18 +32,20 @@ fn call_at<'a>(
     let mut node = root.leaf_at(cursor, Side::Before)?;
     loop {
         if node.kind() == SyntaxKind::Args {
-            let inside = node.children().any(|c| {
-                c.kind() == SyntaxKind::LeftParen && cursor >= c.range().end
-            }) && !node.children().any(|c| {
-                c.kind() == SyntaxKind::RightParen && cursor > c.offset()
-            });
+            let inside = node
+                .children()
+                .any(|c| c.kind() == SyntaxKind::LeftParen && cursor >= c.range().end)
+                && !node
+                    .children()
+                    .any(|c| c.kind() == SyntaxKind::RightParen && cursor > c.offset());
             let parent = node.parent()?;
             if inside {
                 // `f(..)` oppure `set f(..)`: la funzione precede gli argomenti.
                 let callee = node.prev_sibling()?;
-                if matches!(parent.kind(), SyntaxKind::FuncCall | SyntaxKind::SetRule
-                    | SyntaxKind::MathCall)
-                {
+                if matches!(
+                    parent.kind(),
+                    SyntaxKind::FuncCall | SyntaxKind::SetRule | SyntaxKind::MathCall
+                ) {
                     return Some((node.clone(), callee));
                 }
             }

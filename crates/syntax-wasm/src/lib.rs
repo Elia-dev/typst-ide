@@ -3,9 +3,7 @@
 
 use std::ops::Range;
 
-use typst_syntax::{
-    LinkedNode, Side, Source, SyntaxKind, SyntaxMode, Tag, highlight,
-};
+use typst_syntax::{LinkedNode, Side, Source, SyntaxKind, SyntaxMode, Tag, highlight};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]

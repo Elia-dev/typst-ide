@@ -22,9 +22,7 @@ fn query(f: &Fixture, path: &str, text: &str, method: &str) -> Value {
     let offset = text[..cursor].encode_utf16().count();
     let text = text.replacen('|', "", 1);
     f.engine.request("doc.open", json!({ "path": path, "text": text })).unwrap();
-    f.engine
-        .request(method, json!({ "path": path, "offset": offset, "explicit": true }))
-        .unwrap()
+    f.engine.request(method, json!({ "path": path, "offset": offset, "explicit": true })).unwrap()
 }
 
 fn paths(f: &Fixture, path: &str, text: &str) -> Vec<String> {

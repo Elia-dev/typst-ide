@@ -1,6 +1,7 @@
 //! Thread di compilazione: compila sempre la revisione più recente e pubblica
 //! pagine e diagnostiche.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
@@ -47,7 +48,10 @@ pub(crate) fn run(shared: Weak<Shared>, dirty: Receiver<()>) {
             }
         }
         let Some(shared) = shared.upgrade() else { return };
-        compile_once(&shared);
+        // Un panic del compilatore non deve fermare l'anteprima per sempre.
+        if catch_unwind(AssertUnwindSafe(|| compile_once(&shared))).is_err() {
+            shared.emit("compile.status", json!({ "state": "error", "millis": 0 }));
+        }
         // Libera la memoizzazione non usata nelle ultime compilazioni.
         comemo::evict(10);
     }
@@ -106,8 +110,6 @@ fn compile_once(shared: &Shared) {
     );
 
     let state = if ok { "ok" } else { "error" };
-    shared.emit(
-        "compile.status",
-        json!({ "state": state, "revision": revision, "millis": millis }),
-    );
+    shared
+        .emit("compile.status", json!({ "state": state, "revision": revision, "millis": millis }));
 }

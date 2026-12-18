@@ -42,6 +42,8 @@ export class Preview {
   onJump: (revision: number, page: number, x: number, y: number) => void = () => {};
   /** Comando "mostra il cursore nell'anteprima". */
   onLocate: () => void = () => {};
+  onExport: () => void = () => {};
+  onExportMenu: (event: MouseEvent) => void = () => {};
 
   constructor() {
     this.scroller.append(this.sheet);
@@ -81,6 +83,8 @@ export class Preview {
       h("button", { title: "Riduci", onclick: () => this.stepZoom(-1) }, "−"),
       this.zoomSelect,
       h("button", { title: "Ingrandisci", onclick: () => this.stepZoom(1) }, "+"),
+      h("button", { class: "primary", onclick: () => this.onExport() }, "Esporta PDF"),
+      h("button", { title: "Altri formati", onclick: (e: MouseEvent) => this.onExportMenu(e) }, "▾"),
     );
 
     this.scroller.onscroll = () => this.updateIndicator();
