@@ -25,6 +25,9 @@ fi
 install -Dm755 target/release/typst-ide "$bin/typst-ide"
 install -Dm755 scripts/typst-ide-app.sh "$bin/typst-ide-app"
 install -Dm644 frontend/public/favicon.svg "$icon"
+# Senza questo GTK si fida di un eventuale icon-theme.cache vecchio e non
+# vede l'icona appena copiata.
+touch "$data/icons/hicolor"
 mkdir -p "$(dirname "$entry")"
 cat >"$entry" <<DESKTOP
 [Desktop Entry]
@@ -34,6 +37,8 @@ Comment=Editor Typst locale con anteprima in tempo reale
 Exec="$bin/typst-ide-app"
 Icon=typst-ide
 Terminal=false
+# Classe della finestra --app di Chrome: la barra le assegna questa voce.
+StartupWMClass=127.0.0.1
 Categories=Office;
 Keywords=typst;editor;documenti;pdf;
 Actions=quit;
