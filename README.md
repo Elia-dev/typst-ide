@@ -85,6 +85,16 @@ mentre viene aperto il browser: usare `--no-open`.
 - Due schede del browser sullo stesso server non si sincronizzano il testo.
 - I collegamenti simbolici a cartelle non vengono espansi nell'albero.
 
+## Menu delle applicazioni (Linux)
+
+```sh
+./scripts/build.sh && ./scripts/install-linux.sh
+```
+
+Aggiunge «Typst IDE» al menu, solo per il tuo utente. Il server resta acceso dopo la
+chiusura della finestra: per fermarlo, clic destro sulla voce → «Chiudi il server».
+Per rimuovere tutto: `./scripts/install-linux.sh --uninstall`.
+
 ## Licenza
 
 [MIT](LICENSE). Progetto indipendente, non affiliato a Typst.
