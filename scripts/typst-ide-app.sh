@@ -39,10 +39,17 @@ if ! running; then
 fi
 url=$(grep -o 'http://[^ ]*' "$run/log" | head -1) || fail "Avvio non riuscito: vedi $run/log"
 
-for browser in google-chrome chromium chromium-browser; do
-  if command -v "$browser" >/dev/null; then
-    setsid "$browser" --app="$url" >/dev/null 2>&1 9>&- &
-    exit 0
-  fi
-done
-setsid xdg-open "$url" >/dev/null 2>&1 9>&- &
+# Segue il browser predefinito. Con Chrome o Chromium si usa una finestra
+# dedicata (--app); con qualsiasi altro il normale xdg-open.
+default=$(xdg-settings get default-web-browser 2>/dev/null || true)
+case "$default" in
+  google-chrome*) browser=google-chrome ;;
+  chromium*) browser=chromium ;;
+  *) browser= ;;
+esac
+[[ $browser == chromium ]] && ! command -v chromium >/dev/null && browser=chromium-browser
+if [[ -n $browser ]] && command -v "$browser" >/dev/null; then
+  setsid "$browser" --app="$url" >/dev/null 2>&1 9>&- &
+else
+  setsid xdg-open "$url" >/dev/null 2>&1 9>&- &
+fi
